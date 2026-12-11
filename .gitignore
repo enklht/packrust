@@ -1,1 +1,6 @@
 /target
+/verification/quint/node_modules/
+/verification/quint/runs/
+/verification/quint/.tools/
+/_apalache-out/
+__pycache__/

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Run parser fixtures, Quint checks, exhaustive TLC, and Quint Connect."""
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+base = root / "verification/quint"
+tools = base / ".tools"
+lock = json.loads((base / "toolchain.json").read_text())
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+out = base / "runs" / stamp
+out.mkdir(parents=True)
+env = dict(os.environ)
+env["PATH"] = os.pathsep.join([str(base), str(tools / "node-v26.15.0-linux-x64/bin"), str(tools / "jdk-21.0.13.1+2-jre/bin"), env["PATH"]])
+env["QUINT_HOME"] = str(tools / "quint-home")
+env["NODE_OPTIONS"] = "--max-old-space-size=4096"
+env["QUINT_VERBOSE"] = "0"
+env["PACKRUST_TRACE_DIR"] = str(out / "traces42")
+quint = str(base / "node_modules/.bin/quint")
+commands = []
+
+def run(name, args, timeout=90, expected=0):
+    print(name, flush=True)
+    log = out / f"{name}.log"
+    record = {"name": name, "argv": list(map(str,args)), "timeout_seconds": timeout, "expected_status": expected}
+    commands.append(record)
+    with log.open("w") as stream:
+        process = subprocess.Popen(args, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            record["status"] = "timeout"
+            raise RuntimeError(f"Timeout in {name}")
+    record["status"] = code
+    text = log.read_text()
+    if code != expected:
+        print(text[-6000:], file=sys.stderr)
+        raise RuntimeError(f"{name}: status {code}, expected {expected}")
+    return text
+
+metadata = {"bounds": {"sample_input_length": 4, "sample_requests": 3, "samples_per_seed": 32, "seeds": [42,43], "sample_steps": 800, "exhaustive_input_length": 1, "exhaustive_requests": 2, "alphabet": ["a","b","é"], "fixtures": 6, "fixed_traces": 12, "total_traces": 76, "total_trace_requests": 228, "rust_exhaustive_request_pairs": 30612, "keys": 50, "ticks_per_request": 1999, "work": 127, "call_path": 63, "lr_stack": 63, "schedule_entries_per_key": 127}, "commands": commands}
+try:
+    for tool in lock["downloads"]:
+        archive = tools / tool["name"]
+        if not archive.exists() or not (tools / tool["executable"]).exists():
+            raise RuntimeError("Missing local tools. Run ./scripts/bootstrap-quint")
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != tool["sha256"]:
+            raise RuntimeError(f"Checksum mismatch: {archive}")
+        if hashlib.sha256((tools / tool["executable"]).read_bytes()).hexdigest() != tool["executable_sha256"]:
+            raise RuntimeError(f"Installed tool checksum mismatch: {tool['executable']}")
+    metadata["revision"] = subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+    product_patch = subprocess.check_output(["git","diff","--no-ext-diff","--binary","HEAD","--","src/lib.rs","src/context.rs","src/combinators.rs"])
+    metadata["uncommitted_product_patch_sha256"] = hashlib.sha256(product_patch).hexdigest()
+    metadata["source_sha256"] = {p: hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ["src/lib.rs","src/context.rs","src/combinators.rs","verification/quint/memo.qnt","verification/quint/driver.rs","Cargo.lock","verification/quint/package-lock.json"]}
+    metadata["verification_sha256"] = {p: hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ["scripts/verify-quint","scripts/mutate-quint","scripts/bootstrap-quint","verification/quint/quint","verification/quint/trace_coverage.py","verification/quint/toolchain.json","tests/memo_context.rs",".github/workflows/rust.yml"]}
+    metadata["node"] = run("node-version",["node","--version"]).strip()
+    metadata["quint"] = run("quint-version",[quint,"--version"]).strip()
+    if metadata["quint"] != lock["quint"] or metadata["node"] != "v26.15.0":
+        raise RuntimeError("Unexpected tool version")
+    metadata["java"] = run("java-version",["java","-version"])
+    metadata["rust"] = run("rust-version",["rustc","--version"]).strip()
+    run("independent-fixtures",["cargo","test","--locked","--offline","--lib","quint_verification::independent_fixture_results","--","--nocapture"],60)
+    run("public-api-regressions",["cargo","test","--locked","--offline","--test","memo_context","--","--nocapture"],60)
+    run("typecheck",[quint,"typecheck",str(base/"memo.qnt")])
+    run("model-tests",[quint,"test",str(base/"memo.qnt"),"--backend","typescript","--seed","42","--max-samples","1"])
+    source = (base/"memo.qnt").read_text().split("  action idle =")[0] + "}\n"
+    changes = {"nondet len = 0.to(4).oneOf()": "nondet len = 0.to(1).oneOf()", "nondet code = 0.to(80).oneOf()": "nondet code = 0.to(2).oneOf()", "requests.length() < 3": "requests.length() < 2", "requests.length() == 3": "requests.length() == 2", "obs.results.length() == 3": "obs.results.length() == 2"}
+    for old,new in changes.items():
+        if source.count(old) != 1:
+            raise RuntimeError(f"Cannot instantiate declared exhaustive bound: {old}")
+        source = source.replace(old,new)
+    instance = out/"bounded.qnt"
+    instance.write_text(source)
+    # Capture only the module. Quint emits TLA+ to stdout; --out writes its JSON IR.
+    compiled = run("compile",[quint,"compile",str(instance),"--main","memo","--target","tlaplus","--verbosity","0","--server-endpoint","localhost:18822"],60)
+    offset = compiled.find("--------------------------------- MODULE memo")
+    if offset < 0:
+        raise RuntimeError("No compiled TLA+ module")
+    (out/"memo.tla").write_text(compiled[offset:])
+    properties = ["bounds","growth","invalidation","positions","restoration","semantics"]
+    (out/"memo.cfg").write_text("INIT q_init\nNEXT q_step\n"+"".join(f"INVARIANT {p}\n" for p in properties))
+    jar = tools/"quint-home/apalache-dist-0.62.4/apalache/lib/apalache.jar"
+    tlc = ["java","-XX:+UseParallelGC","-Xmx2g","-Xss16m","-cp",str(jar),"tlc2.TLC","-workers","1","-seed","42","-fp","0","-metadir",str(out/"states"),str(out/"memo.tla")]
+    text = run("exhaustive-tlc",tlc,120)
+    if "Model checking completed. No error has been found." not in text or not re.search(r"0 states left on queue",text):
+        raise RuntimeError("TLC did not finish exhaustive exploration")
+    metadata["tlc_summary"] = [line for line in text.splitlines() if "Version" in line or "states generated" in line or "depth of" in line]
+    run("retained-context-model",[quint,"test",str(base/"memo.qnt"),"--backend","typescript","--seed","42","--max-samples","1","--match","retainedContextCounterexample","--out-itf",str(out/"retained-context-{test}-{seq}.itf.json")],60)
+    # A separate conjecture, not a supported invariant. Require its known counterexample.
+    (out/"memo.cfg").write_text("INIT q_init\nNEXT q_step\nINVARIANT recursionStackEmpty\n")
+    finding = run("retained-stack-conjecture",tlc[:-3]+["-metadir",str(out/"finding-states"),str(out/"memo.tla")],60,12)
+    if "Invariant recursionStackEmpty is violated" not in finding:
+        raise RuntimeError("Known bookkeeping counterexample changed")
+    run("retained-stack-rust",["cargo","test","--locked","--offline","--lib","quint_verification::retained_recursion_stack_witness","--","--nocapture"],60)
+    for seed in (42,43):
+        env["QUINT_SEED"] = str(seed)
+        env["PACKRUST_TRACE_DIR"] = str(out/f"traces{seed}")
+        run(f"connect-{seed}",["cargo","test","--locked","--offline","--lib","quint_verification::generated","--","--nocapture"],90)
+        manifest = json.loads((out/f"traces{seed}/init/command.json").read_text())
+        if manifest["count"] != 32 or manifest["status"] != 0:
+            raise RuntimeError("Wrong trace count or failed generation")
+        for scenario in ("direct","tie","indirect","failed","nullable","extension"):
+            fixed = json.loads((out/f"traces{seed}/{scenario}Init/command.json").read_text())
+            if fixed["count"] != 1 or fixed["status"] != 0:
+                raise RuntimeError(f"Missing fixed trace: {scenario}")
+    metadata["trace_coverage"] = json.loads(run("trace-coverage",["python3",str(base/"trace_coverage.py"),str(out/"traces42"),str(out/"traces43")]))
+    run("existing-rust-tests",["cargo","test","--locked","--offline","--test","diagnostics","--test","left_recursion"],60)
+    run("format",["cargo","fmt","--check"])
+    run("diff-check",["git","diff","--check"])
+    metadata["findings"] = ["Empty lr_stack conjecture fails without demonstrated output harm in its witness"]
+    run("rust-tests",["cargo","test","--locked","--offline","--","--skip","quint_verification::generated"],60)
+    run("format",["cargo","fmt","--check"])
+    run("diff-check",["git","diff","--check"])
+    metadata["status"] = "passed with the recorded bookkeeping counterexample"
+except Exception as error:
+    metadata["status"] = "failed"
+    metadata["error"] = str(error)
+    print(str(error),file=sys.stderr)
+finally:
+    (out/"metadata.json").write_text(json.dumps(metadata,indent=2)+"\n")
+    print(f"Evidence: {out}",flush=True)
+sys.exit(0 if metadata["status"].startswith("passed") else 1)

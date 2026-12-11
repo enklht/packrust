@@ -1,0 +1,31 @@
+{
+  "quint": "0.35.0",
+  "quint_connect": "0.1.2",
+  "apalache": "0.62.4",
+  "downloads": [
+    {
+      "name": "node.tar.xz",
+      "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz",
+      "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+      "directory": ".",
+      "executable": "node-v26.15.0-linux-x64/bin/node",
+      "executable_sha256": "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6"
+    },
+    {
+      "name": "jre.tar.gz",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+      "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+      "directory": ".",
+      "executable": "jdk-21.0.13.1+2-jre/bin/java",
+      "executable_sha256": "53b004005f9193f2027dfc244a575a8c4a42cf947248b7870ea96d91f330d2d1"
+    },
+    {
+      "name": "apalache.tgz",
+      "url": "https://github.com/apalache-mc/apalache/releases/download/v0.62.4/apalache.tgz",
+      "sha256": "8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2",
+      "directory": "quint-home/apalache-dist-0.62.4",
+      "executable": "quint-home/apalache-dist-0.62.4/apalache/lib/apalache.jar",
+      "executable_sha256": "e5223915507b65cc5f1638bd037ede60f8a4fc1644aff46355779f9b05df9262"
+    }
+  ]
+}

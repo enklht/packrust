@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Run the normal command against real Rust mutations in disposable copies."""
+import datetime
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+report = root/"verification/quint/runs"/f"mutations-{stamp}"
+report.mkdir(parents=True)
+mutations = [
+    ("stale-dependent-lifecycle", "src/lib.rs", "ctx.invalidate_inactive_seeds(key);", ""),
+    ("missing-reverse-invalidation", "src/lib.rs", "ctx.invalidate_inactive_seeds(key);", ""),
+    ("equal-growth", "src/lib.rs", "best_pos < new_pos", "best_pos <= new_pos"),
+    ("missing-removal", "src/context.rs", "self.cache.remove(&dependent);", "let _ = dependent;"),
+    ("missing-scheduling", "src/context.rs", "dependents.push(ancestor);", "let _ = ancestor;"),
+    ("missing-transitive-descent", "src/context.rs", "self.execute_cache_eviction(dependent);", "let _ = dependent;"),
+]
+original = {p: hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ("src/lib.rs","src/context.rs","verification/quint/memo.qnt")}
+results = []
+for name,path,old,new in mutations:
+    with tempfile.TemporaryDirectory(prefix=f"packrust-{name}-") as temporary:
+        checkout = Path(temporary)/"repo"
+        shutil.copytree(root,checkout,ignore=shutil.ignore_patterns(".git","target","node_modules",".tools","runs",".agents",".codex",".orca",".aws","_apalache-out"))
+        (checkout/".git").symlink_to(root/".git",target_is_directory=True)
+        for directory in ("node_modules",".tools"):
+            (checkout/"verification/quint"/directory).symlink_to(root/"verification/quint"/directory,target_is_directory=True)
+        source = (checkout/path).read_text()
+        if source.count(old) != 1:
+            raise SystemExit(f"Mutation target changed: {name}")
+        source = source.replace(old,new)
+        if name == "stale-dependent-lifecycle":
+            old_failed = "let mut best_res @ Ok((mut best_pos, _)) = result else {\n                ctx.execute_cache_eviction(key);"
+            assert source.count(old_failed) == 1
+            source = source.replace(old_failed, "let mut best_res @ Ok((mut best_pos, _)) = result else {")
+            old_final = "ctx.execute_cache_eviction(key);\n            let popped = ctx.lr_stack.pop();"
+            assert source.count(old_final) == 1
+            source = source.replace(old_final, "ctx.clear_cache_eviction_schedule(key);\n            let popped = ctx.lr_stack.pop();")
+        (checkout/path).write_text(source)
+        (report/f"{name}.patch.txt").write_text("".join(difflib.unified_diff((root/path).read_text().splitlines(keepends=True),source.splitlines(keepends=True),fromfile=path,tofile=path)))
+        env = dict(os.environ)
+        env["CARGO_TARGET_DIR"] = str(root/"verification/quint/.tools/mutation-target")
+        if name == "stale-dependent-lifecycle":
+            with (report/"stale-dependent-exhaustive.log").open("w") as stream:
+                enumeration = subprocess.run(["cargo","test","--locked","--offline","--lib","exhaustive_fixture_request_pairs","--","--nocapture"],cwd=checkout,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=60)
+            text = (report/"stale-dependent-exhaustive.log").read_text()
+            if enumeration.returncode != 101 or "8 independent-oracle mismatches" not in text or "30612 retained-context request pairs, 61224 parse requests" not in text:
+                raise SystemExit("Reintroduced product bug did not reproduce all eight original mismatches")
+        with (report/f"{name}.log").open("w") as stream:
+            result = subprocess.run([str(checkout/"scripts/verify-quint")],cwd=checkout,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+        runs = list((checkout/"verification/quint/runs").glob("*/metadata.json"))
+        if len(runs) != 1:
+            raise SystemExit(f"Missing mutation evidence: {name}")
+        metadata = json.loads(runs[0].read_text())
+        failed = [cmd for cmd in metadata["commands"] if cmd.get("status") != cmd["expected_status"]]
+        failure = failed[-1] if failed else {}
+        expected_stage = "public-api-regressions" if name in {"stale-dependent-lifecycle","missing-reverse-invalidation"} else "independent-fixtures"
+        sensitive = result.returncode != 0 and failure.get("name") == expected_stage
+        sensitive = sensitive and failure.get("status") == ("timeout" if name == "equal-growth" else 101)
+        if name == "stale-dependent-lifecycle":
+            sensitive = sensitive and failure.get("name") == "public-api-regressions"
+            log = (runs[0].parent/"public-api-regressions.log").read_text()
+            sensitive = sensitive and "cached_dependent_matches_fresh_parse ... FAILED" in log and "cached_shorter_dependent_matches_fresh_parse ... FAILED" in log
+        shutil.copytree(runs[0].parent,report/name)
+        results.append({"mutation":name,"detected":sensitive,"status":result.returncode,"failed_stage":failure})
+        (report/"summary.json").write_text(json.dumps(results,indent=2)+"\n")
+        print(f"{name}: detected={sensitive}, stage={failure.get('name')}",flush=True)
+model = (root/"verification/quint/memo.qnt").read_text()
+old = "returned.tag == 1 and h.saved.pos < returned.pos"
+if model.count(old) != 1:
+    raise SystemExit("Model mutation target changed")
+mutant = report/"model-equal-growth.qnt"
+mutant.write_text(model.replace(old,"returned.tag == 1 and h.saved.pos <= returned.pos"))
+env = dict(os.environ)
+env["PATH"] = str(root/"verification/quint/.tools/node-v26.15.0-linux-x64/bin")+os.pathsep+env["PATH"]
+with (report/"model-equal-growth.log").open("w") as stream:
+    result = subprocess.run([str(root/"verification/quint/node_modules/.bin/quint"),"run",str(mutant),"--main","memo","--init","tieInit","--step","regressionStep","--invariant","growth","--backend","typescript","--seed","42","--max-samples","1","--max-steps","200","--out-itf",str(report/"model-equal-growth.itf.json"),"--verbosity","1"],env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=30)
+detected = result.returncode == 1 and "growth" in (report/"model-equal-growth.log").read_text()
+results.append({"mutation":"model-equal-growth","detected":detected,"status":result.returncode,"failed_stage":"growth invariant"})
+(report/"summary.json").write_text(json.dumps(results,indent=2)+"\n")
+print(f"model-equal-growth: detected={detected}",flush=True)
+for path,digest in original.items():
+    if hashlib.sha256((root/path).read_bytes()).hexdigest() != digest:
+        raise SystemExit(f"Original source changed during mutation tests: {path}")
+print(f"Original Rust sources unchanged. Evidence: {report}")
+raise SystemExit(0 if all(r["detected"] for r in results) else 1)

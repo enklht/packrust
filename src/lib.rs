@@ -1,6 +1,10 @@
 mod combinators;
 mod context;
 
+#[cfg(test)]
+#[path = "../verification/quint/driver.rs"]
+mod quint_verification;
+
 use log::{debug, info, trace};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};

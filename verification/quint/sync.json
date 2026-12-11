@@ -1,0 +1,42 @@
+{
+  "base_revision": "cc4c44d2f725181f6994c047678aed6a3db7275b",
+  "status": "committed algorithm with test-only observation additions identified by source hashes",
+  "source_sha256": {
+    "src/lib.rs": "a5fcca707f714bdcf3ed5defbb73176330151c60abca1fbbef8edfa5605291c0",
+    "src/context.rs": "5b83ef9eb81feb774e5f50359818a0d0b14abc82929819f03eea97625ac6dec2",
+    "src/combinators.rs": "295a3c2795dceb1ec664b302fd84b8283fc5d6a2ba65e6f3cccc49995a06c26e",
+    "verification/quint/memo.qnt": "f2b0485f0e881a331755fd985e725ce1372e96f2af9d26a5438244908169e815",
+    "verification/quint/driver.rs": "1f61d9c3dabb909d9eaa15f5ba134e048065b3d5abb076bd721a1fe8063ea743",
+    "Cargo.lock": "8b8d65c5338deec9ae13a82cf59c7a1107a8b255eb42678470b03a729a0c5956",
+    "verification/quint/package-lock.json": "480e6febc43c0e17587f23506645024bfa3e1ed7dab608090bf12d28c6b624e4"
+  },
+  "mapping_review": [
+    "cache markers and cached result early returns",
+    "inactive reverse dependency closure and deterministic seed order",
+    "seed storage and nearest recursion head selection",
+    "failed seed eviction before stack pops",
+    "strict growth and equal-length earlier-value retention",
+    "final dependent eviction with retained links",
+    "ordered transitive forward eviction and schedule cleanup",
+    "ordered choice and farthest errors",
+    "sequence with pure values and map raw-child bypass",
+    "optional and nullable fixtures",
+    "unchanged independent recognizers and full request domain"
+  ],
+  "properties_unchanged": [
+    "bounds",
+    "growth",
+    "invalidation",
+    "restoration",
+    "positions",
+    "semantics"
+  ],
+  "comparison_boundary": "complete parse requests, including full memoization state",
+  "algorithm_revision": "01e3dda7e68549e5713830b43db78e9a414dbb88",
+  "precommit_product_patch_command": "git diff --no-ext-diff --binary HEAD -- src/lib.rs src/context.rs src/combinators.rs",
+  "precommit_product_patch_sha256": "d5d8fbb52e56578183f04bf67fb02ee8a9278a7dbe35660019816820eb3cb053",
+  "test_only_source_additions": [
+    "cfg(test) verification_state observation getter in Context",
+    "cfg(test) Quint driver module in src/lib.rs"
+  ]
+}

@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Install checksum-pinned tools inside the ignored verification directory."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+base = root / "verification/quint"
+tools = base / ".tools"
+lock = json.loads((base / "toolchain.json").read_text())
+if platform.system() != "Linux" or platform.machine() != "x86_64":
+    raise SystemExit("The pinned tool archives require Linux x86_64")
+tools.mkdir(exist_ok=True)
+for tool in lock["downloads"]:
+    archive = tools / tool["name"]
+    if not archive.exists():
+        temporary = archive.with_suffix(".download")
+        subprocess.run(["curl", "--fail", "--location", "--retry", "2", "--max-time", "240", tool["url"], "-o", str(temporary)], check=True)
+        temporary.rename(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != tool["sha256"]:
+        raise SystemExit(f"Checksum mismatch: {archive}")
+    if not (tools / tool["executable"]).exists():
+        directory = tools / tool["directory"]
+        directory.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-xf", str(archive), "-C", str(directory)], check=True)
+    if hashlib.sha256((tools / tool["executable"]).read_bytes()).hexdigest() != tool["executable_sha256"]:
+        raise SystemExit(f"Installed tool checksum mismatch: {tool['executable']}")
+env = dict(os.environ)
+env["PATH"] = str(tools / "node-v26.15.0-linux-x64/bin") + os.pathsep + env["PATH"]
+subprocess.run(["npm", "ci", "--ignore-scripts", "--prefix", str(base)], env=env, check=True, timeout=180)
+subprocess.run(["cargo", "fetch", "--locked"], cwd=root, env=env, check=True, timeout=180)
+print("Pinned local Quint tools are ready. Run ./scripts/verify-quint.")

@@ -12,6 +12,11 @@ pub struct Context {
 }
 
 impl Context {
+    #[cfg(test)]
+    pub(crate) fn verification_state(&self) -> (&[CacheKey], &FxHashMap<CacheKey, Vec<CacheKey>>) {
+        (&self.call_path, &self.pending_evictions)
+    }
+
     pub fn new(source: impl Into<String>) -> Self {
         Context {
             cache: FxHashMap::default(),

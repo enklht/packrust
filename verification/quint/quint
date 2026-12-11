@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Local Quint Connect adapter: choose the pinned JS backend and retain traces."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[2]
+args = sys.argv[1:]
+if args and args[0] in ("run", "test"):
+    args += ["--backend", "typescript"]
+completed = subprocess.run([str(root / "verification/quint/node_modules/.bin/quint"), *args])
+if "--out-itf" in args:
+    pattern = Path(args[args.index("--out-itf") + 1])
+    files = sorted(pattern.parent.glob(pattern.name.replace("{seq}", "*")))
+    scenario = args[args.index("--init") + 1] if "--init" in args else "init"
+    dest = Path(os.environ["PACKRUST_TRACE_DIR"]) / scenario
+    dest.mkdir(parents=True, exist_ok=True)
+    if not files:
+        sys.exit("Quint produced no traces")
+    for path in files:
+        trace = json.loads(path.read_text())
+        states = trace["states"]
+        ends = [i for i, s in enumerate(states) if len(s["obs"]["results"]) == 3]
+        if completed.returncode == 0 and not ends:
+            (dest / path.name).write_text(json.dumps(trace))
+            sys.exit(f"Trace did not complete three requests within the step bound: {path.name}")
+        if ends:
+            trace["states"] = states[:ends[0] + 1]
+        payload = json.dumps(trace)
+        (dest / path.name).write_text(payload)
+        path.write_text(payload)
+    (dest / "command.json").write_text(json.dumps({"argv": args, "count": len(files), "status": completed.returncode}, indent=2))
+sys.exit(completed.returncode)
