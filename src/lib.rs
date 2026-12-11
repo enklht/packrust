@@ -109,7 +109,7 @@ where
                 ctx.execute_cache_eviction(key);
 
                 if let new_res @ Ok((new_pos, _)) = (self.raw_parser)(pos, ctx)
-                    && (best_pos < new_pos || (best_pos == new_pos && best_res.is_err()))
+                    && best_pos < new_pos
                 {
                     best_pos = new_pos;
                     best_res = new_res.clone();
@@ -135,9 +135,6 @@ where
 
     pub fn run(&self, source: impl Into<String>) -> Result<T, ParseError> {
         let ctx = &mut Context::new(source);
-        match self.parse(0, ctx) {
-            Ok((_, val)) => Ok(val),
-            Err(e) => Err(e),
-        }
+        self.parse(0, ctx).map(|(_, val)| val)
     }
 }
