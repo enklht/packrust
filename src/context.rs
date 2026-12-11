@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 use std::any::Any;
 
-use crate::CacheKey;
+use crate::{CacheKey, ParseError, Pos};
 
 pub struct Context {
     pub cache: FxHashMap<CacheKey, Box<dyn Any>>,
@@ -24,6 +24,14 @@ impl Context {
 
     pub(crate) fn clone_source(&self) -> String {
         self.source.iter().collect()
+    }
+
+    pub(crate) fn error_at(&self, pos: Pos, reason: impl Into<String>) -> ParseError {
+        ParseError {
+            source: self.clone_source(),
+            pos,
+            reason: reason.into(),
+        }
     }
 
     pub(crate) fn push_call_path(&mut self, key: CacheKey) {

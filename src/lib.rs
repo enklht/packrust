@@ -72,11 +72,7 @@ where
                     ctx.lr_stack.push(key);
                     ctx.schedule_cache_eviction(key);
 
-                    return Err(ParseError {
-                        source: ctx.clone_source(),
-                        pos,
-                        reason: String::from("failed to resolve left recursion"),
-                    });
+                    return Err(ctx.error_at(pos, "failed to resolve left recursion"));
                 }
                 CacheEntry::Result(res) => {
                     return res;

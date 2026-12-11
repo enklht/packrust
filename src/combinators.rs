@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use crate::Context;
-use crate::ParseError;
 use crate::Parser;
 
 impl<T> Parser<T>
@@ -30,11 +29,7 @@ where
         let raw_parser = Rc::new(move |pos, ctx: &mut Context| {
             let (pos, val) = (self.raw_parser)(pos, ctx)?;
             let Some(val) = f(val) else {
-                return Err(ParseError {
-                    source: ctx.clone_source(),
-                    pos,
-                    reason: String::from("try map failed: got None"),
-                });
+                return Err(ctx.error_at(pos, "try map failed: got None"));
             };
             Ok((pos, val))
         });
@@ -109,11 +104,7 @@ where
         let raw_parser = Rc::new(move |pos, ctx: &mut Context| {
             let (pos, val) = self.parse(pos, ctx)?;
             match ctx.source.get(pos) {
-                Some(c) => Err(ParseError {
-                    source: ctx.clone_source(),
-                    pos,
-                    reason: format!("expected EOF found {}", c),
-                }),
+                Some(c) => Err(ctx.error_at(pos, format!("expected EOF found {}", c))),
                 None => Ok((pos, val)),
             }
         });
@@ -128,16 +119,8 @@ pub fn satisfy(name: impl Into<String>, f: impl Fn(char) -> bool + 'static) -> P
         let name = name.clone();
         Rc::new(move |pos, ctx: &mut Context| match ctx.source.get(pos) {
             Some(&c) if f(c) => Ok((pos + 1, c)),
-            Some(c) => Err(ParseError {
-                source: ctx.clone_source(),
-                pos,
-                reason: format!("expected {} got {}", name, c),
-            }),
-            None => Err(ParseError {
-                source: ctx.clone_source(),
-                pos,
-                reason: format!("expected {} got EOF", name),
-            }),
+            Some(c) => Err(ctx.error_at(pos, format!("expected {} got {}", name, c))),
+            None => Err(ctx.error_at(pos, format!("expected {} got EOF", name))),
         })
     };
 
@@ -165,11 +148,7 @@ pub fn keyword(keyword: impl Into<String>) -> Parser<String> {
             {
                 Ok((pos + keyword.len(), name.clone()))
             } else {
-                Err(ParseError {
-                    source: ctx.clone_source(),
-                    pos,
-                    reason: String::from(""),
-                })
+                Err(ctx.error_at(pos, ""))
             }
         })
     };
