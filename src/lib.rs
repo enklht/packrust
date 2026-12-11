@@ -80,6 +80,7 @@ where
             }
         }
 
+        ctx.invalidate_inactive_seeds(key);
         ctx.cache
             .insert(key, Box::new(CacheEntry::<T>::LeftRecursion));
         ctx.push_call_path(key);
@@ -95,6 +96,7 @@ where
         {
             info!("start left recursion expansion: {} at {}", self.name, pos);
             let mut best_res @ Ok((mut best_pos, _)) = result else {
+                ctx.execute_cache_eviction(key);
                 let popped = ctx.lr_stack.pop();
                 debug_assert_eq!(popped, Some(key));
                 ctx.pop_call_path(key);
@@ -119,7 +121,7 @@ where
 
             info!("cache fix: {} at {}", self.name, pos);
 
-            ctx.clear_cache_eviction_schedule(key);
+            ctx.execute_cache_eviction(key);
             let popped = ctx.lr_stack.pop();
             debug_assert_eq!(popped, Some(key));
             result = best_res

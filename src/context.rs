@@ -66,6 +66,29 @@ impl Context {
         }
     }
 
+    pub(crate) fn invalidate_inactive_seeds(&mut self, key: CacheKey) {
+        let mut affected = vec![key];
+        let mut cursor = 0;
+        while cursor < affected.len() {
+            for (&seed, dependents) in &self.pending_evictions {
+                if dependents.contains(&affected[cursor])
+                    && !self.call_path.contains(&seed)
+                    && !affected.contains(&seed)
+                {
+                    affected.push(seed);
+                }
+            }
+            cursor += 1;
+        }
+        let mut seeds = affected[1..].to_vec();
+        seeds.sort_unstable();
+        for seed in seeds {
+            self.execute_cache_eviction(seed);
+            self.cache.remove(&seed);
+            self.clear_cache_eviction_schedule(seed);
+        }
+    }
+
     pub(crate) fn clear_cache_eviction_schedule(&mut self, key: CacheKey) {
         let Some(dependents) = self.pending_evictions.remove(&key) else {
             return;
